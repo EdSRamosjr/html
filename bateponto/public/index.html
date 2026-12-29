@@ -1,57 +1,103 @@
 <!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Bate-Ponto</title><link rel="stylesheet" href="styles.css"></head>
+<title>Bate-Ponto</title><link rel="stylesheet" href="styles.css"><link rel="manifest" href="manifest.json"><link rel="icon" href="icone-192.png"><link rel="apple-touch-icon" href="icone-192.png"><meta name="theme-color" content="#12445c"></head>
 <body><div class="container">
-<header><span id="quem">Bate-Ponto</span><span class="topo"><button id="minha-senha" hidden>Minha senha</button> <button id="sair" hidden>Sair</button></span></header>
+<header><span id="quem">Bate-Ponto</span><button id="sair" hidden>Sair</button></header>
 <label id="troca" hidden>Você está vendo a empresa<select></select></label>
-<p id="aviso" role="status"></p>
+<div id="aviso" role="status"></div>
 <form id="login">
-  <label>Login<input name="login" required autocomplete="username"></label>
+  <h2>Entrar</h2>
+  <label>Login<input name="login" required autocomplete="username" autocapitalize="none"></label>
   <label>Senha<input name="senha" type="password" required autocomplete="current-password"></label>
-  <button>Entrar</button>
+  <label class="linha"><input type="checkbox" class="ver-senha"> Mostrar a senha</label>
+  <button class="grande">Entrar</button>
+  <p>Esqueceu a senha? Peça uma nova para o responsável da empresa.</p>
 </form>
 <div id="app" hidden>
-<form id="f-senha" hidden><h3>Trocar minha senha</h3><label>Senha atual<input name="atual" type="password" required autocomplete="current-password"></label><label>Senha nova (mínimo 8)<input name="nova" type="password" minlength="8" required autocomplete="new-password"></label><button>Trocar minha senha</button></form>
-<nav></nav>
-<section id="resumo" data-titulo="Resumo"><h2>Resumo por semana</h2><div class="lista"></div></section>
-<section id="ponto" data-titulo="Ponto">
-  <h2>Bater ponto</h2><p>Registre entrada, saída para almoço, retorno e saída.</p>
-  <form><div id="relogio"></div><label>Tipo<select name="tipo"><option value="Entrada">Entrada</option><option value="Pausa">Saída para almoço</option><option value="Retorno">Retorno do almoço</option><option value="Saída">Saída</option></select></label><button>Registrar ponto</button></form>
-  <details id="manual" hidden><summary>Incluir registro esquecido</summary>
-  <form id="f-manual"><label>Pessoa<select name="usuario_id" required></select></label><label>Tipo<select name="tipo"><option value="Entrada">Entrada</option><option value="Pausa">Saída para almoço</option><option value="Retorno">Retorno do almoço</option><option value="Saída">Saída</option></select></label>
-  <label>Data e hora<input name="dataHora" type="datetime-local" required></label><label>Motivo<input name="motivo" required maxlength="500"></label><button>Incluir registro</button></form></details>
-  <h3>Espelho de ponto</h3><p>Clique no nome para ver as marcações de cada dia.</p>
+<button type="button" id="voltar" hidden><span aria-hidden="true">←</span> Voltar ao início</button>
+<section id="inicio" data-titulo="Início">
+  <div id="bater">
+    <h2>Bater ponto</h2><div id="relogio"></div><p id="ultimo"></p>
+    <button type="button" id="bater-agora" class="grande verde"></button>
+    <details><summary>Quero registrar outra coisa</summary><div class="acoes" id="bater-outros"></div></details>
+  </div>
+  <div id="passo" hidden><h2>Próximo passo</h2><p></p><button type="button" class="grande"></button></div>
+  <nav id="menu" aria-label="Menu"></nav>
+  <div id="ativar"><h3>Avisos no celular</h3><p id="ativar-texto"></p><div class="acoes"><button type="button" id="ativar-avisos">Ativar avisos</button><button type="button" id="testar-avisos" hidden>Testar aviso</button><button type="button" id="instalar" hidden>Colocar na tela do celular</button></div></div>
+</section>
+<section id="resumo" data-titulo="Resumo"><h2>Resumo da semana</h2><div class="lista"></div></section>
+<section id="ponto" data-titulo="Pontos">
+  <h2></h2><p>Toque no nome para ver a hora e o lugar de cada ponto.</p>
+  <details id="manual" hidden><summary>Alguém esqueceu de bater o ponto?</summary>
+  <form id="f-manual"><label>Pessoa<select name="usuario_id" required></select></label><label>O que faltou<select name="tipo"><option value="Entrada">Entrada</option><option value="Pausa">Saída para almoço</option><option value="Retorno">Retorno do almoço</option><option value="Saída">Saída</option></select></label>
+  <label>Dia e hora<input name="dataHora" type="datetime-local" required></label><label>Motivo<input name="motivo" required maxlength="500"></label><button>Incluir ponto</button></form></details>
   <label>Mês<select class="mes"></select></label>
   <div class="lista"></div>
 </section>
 <section id="horas" data-titulo="Horas">
-  <h2>Horas trabalhadas</h2><p>O total soma só as jornadas completas. As marcadas com "Conferir" precisam de correção no ponto.</p>
+  <h2></h2><p>O total soma só os dias completos. Onde aparece "Conferir", falta corrigir algum ponto.</p>
   <label>Mês<select class="mes"></select></label>
   <div class="lista"></div>
 </section>
-<section id="material" data-titulo="Material">
-  <h2>Pedidos de material</h2><p>Peça material e acompanhe o que está pendente.</p>
-  <form><label>Item<input name="item" required></label><label>Quantidade<input name="quantidade" type="number" min="1" required></label>
-  <label>Observação<textarea name="observacao"></textarea></label><button>Enviar solicitação</button></form>
+<section id="folgas" data-titulo="Folgas">
+  <h2></h2><p id="escala-atual"></p>
+  <label>Pessoa<select id="folga-pessoa"></select></label>
+  <div class="mes-folga"><button type="button" id="mes-antes" aria-label="Mês anterior">‹</button><strong id="mes-nome"></strong><button type="button" id="mes-depois" aria-label="Próximo mês">›</button></div>
+  <div class="lista"></div>
+  <p id="folga-dica"></p>
+  <details id="definir-escala"><summary>Escolher os dias de trabalho e folga</summary>
+  <form id="f-escala"><label>Como a pessoa trabalha<select name="tipo"><option value="5x2">5x2: trabalha 5 dias, folga 2</option><option value="12x36">12x36: trabalha um dia, folga o outro</option></select></label>
+  <fieldset id="dias-folga"><legend>Dias de folga (marque dois)</legend></fieldset>
+  <label><span id="rotulo-inicio"></span><input name="inicio" type="date" required></label><button>Salvar</button></form></details>
+</section>
+<section id="saude" data-titulo="Saúde">
+  <h2></h2><p id="saude-dica"></p>
+  <form id="f-saude"><p><strong>Em emergência, ligue 192 (SAMU).</strong></p>
+  <label>Dia<input name="inicio" type="date" required></label>
+  <label>O que está sentindo? (só se quiser contar)<textarea name="mensagem" maxlength="500"></textarea></label>
+  <label>Atestado, em foto ou PDF (só se já tiver)<input name="atestado" type="file" accept="image/*,application/pdf" multiple></label>
+  <label>Afastado até (só se já souber)<input name="fim" type="date"></label><button class="grande">Avisar a empresa</button></form>
   <div class="lista"></div>
 </section>
-<section id="ocorrencia" data-titulo="Ocorrências">
-  <h2>Ocorrências</h2><p>Relate problemas, com fotos ou vídeos.</p>
-  <form><label>Cliente<select name="cliente_id" class="clientes"></select></label><label>Descrição<textarea name="descricao" required></textarea></label>
-  <label>Urgência<select name="urgencia"><option>Baixa</option><option>Média</option><option>Alta</option></select></label>
-  <label>Fotos ou vídeos (câmera ou galeria)<input name="anexos" type="file" accept="image/*,video/*" multiple></label><button>Registrar ocorrência</button></form>
+<section id="material" data-titulo="Material">
+  <h2></h2>
+  <form><label>O que você precisa?<input name="item" required placeholder="Exemplo: detergente"></label><label>Quantos?<input name="quantidade" type="number" min="1" value="1" inputmode="numeric" required></label>
+  <label>Observação (se quiser)<textarea name="observacao"></textarea></label><button class="grande">Pedir</button></form>
+  <div class="lista"></div>
+</section>
+<section id="ocorrencia" data-titulo="Problemas">
+  <h2></h2>
+  <form><label>Onde foi?<select name="cliente_id" class="clientes"></select></label><label>O que aconteceu?<textarea name="descricao" required></textarea></label>
+  <label>É urgente?<select name="urgencia"><option value="Baixa">Pode esperar</option><option value="Média">É importante</option><option value="Alta">É urgente</option></select></label>
+  <label>Foto ou vídeo (se quiser)<input name="anexos" type="file" accept="image/*,video/*" multiple></label><button class="grande">Avisar</button></form>
   <div class="lista"></div>
 </section>
 <section id="cadastro" data-titulo="Cadastros">
-  <h2>Cadastros</h2>
-  <form id="f-empresa"><h3>Nova empresa</h3><label>Nome da empresa<input name="empresa" required></label><label>Nome do responsável<input name="nome" required></label><label>Login<input name="login" required></label><label>Senha (mínimo 8)<input name="senha" type="password" minlength="8" required autocomplete="new-password"></label><button>Cadastrar empresa</button></form>
-  <form id="f-dados"><h3>Dados da empresa</h3><label>Nome ou razão social<input name="nome" required></label><button>Salvar dados da empresa</button></form>
-  <form id="f-cliente"><h3>Novo cliente</h3><label>Novo condomínio ou cliente<input name="nome" required></label><button>Cadastrar cliente</button></form>
-  <form id="f-usuario"><h3>Novo usuário</h3><label>Nome<input name="nome" required></label><label>Login<input name="login" required></label>
-  <label>Senha (mínimo 8)<input name="senha" type="password" minlength="8" required autocomplete="new-password"></label>
-  <label>Perfil<select name="papel"><option value="funcionario">Funcionário</option><option value="supervisor">Supervisor</option><option value="cliente">Cliente</option></select></label>
-  <label>Clientes (supervisor pode ter vários)<select name="clientes" class="clientes" multiple></select></label>
-  <label class="linha"><input type="checkbox" name="todos"> Supervisor vê todos os clientes</label><button>Criar usuário</button></form>
-  <h3>Usuários cadastrados</h3><div class="lista"></div>
+  <h2>Cadastros</h2><p>Toque no que você quer fazer.</p>
+  <details id="d-empresa"><summary>Nova empresa</summary><form id="f-empresa"><label>Nome da empresa<input name="empresa" required></label><label>Nome do responsável<input name="nome" required></label><label>Login do responsável<input name="login" required autocapitalize="none"></label>
+  <label>Senha (8 letras ou números, no mínimo)<input name="senha" minlength="8" required autocomplete="off" autocapitalize="none"></label><button type="button" class="claro sugerir-senha">Criar uma senha para mim</button><button class="grande">Cadastrar empresa</button></form></details>
+  <details id="d-cliente"><summary>Novo local de trabalho (cliente)</summary><form id="f-cliente"><label>Nome do condomínio, loja ou cliente<input name="nome" required></label><button class="grande">Cadastrar local</button></form></details>
+  <details id="d-usuario"><summary>Nova pessoa</summary><form id="f-usuario">
+  <fieldset class="escolhas"><legend>Quem é?</legend>
+  <label><input type="radio" name="papel" value="funcionario" checked><span><b>Funcionário</b> Bate o ponto e faz pedidos</span></label>
+  <label><input type="radio" name="papel" value="supervisor"><span><b>Supervisor</b> Cuida da equipe de um ou mais locais</span></label>
+  <label><input type="radio" name="papel" value="cliente"><span><b>Cliente</b> Só vê os problemas do local dele</span></label></fieldset>
+  <label>Nome<input name="nome" required></label>
+  <fieldset class="escolhas"><legend id="rotulo-locais"></legend><label id="todos"><input type="checkbox" name="todos"><span><b>Todos os locais</b></span></label><div id="locais"></div></fieldset>
+  <label>Login (o nome que a pessoa digita para entrar)<input name="login" required autocomplete="off" autocapitalize="none"></label>
+  <label>Senha (8 letras ou números, no mínimo)<input name="senha" minlength="8" required autocomplete="off" autocapitalize="none"></label><button type="button" class="claro sugerir-senha">Criar uma senha para mim</button>
+  <button class="grande">Cadastrar pessoa</button></form></details>
+  <details id="d-dados"><summary>Mudar o nome da empresa</summary><form id="f-dados"><label>Nome da empresa<input name="nome" required></label><button>Salvar</button></form></details>
+  <div id="lista-usuarios"><h3>Pessoas cadastradas</h3><div class="lista"></div></div>
 </section>
-</div></div><script src="app.js"></script></body></html>
+<section id="permissoes" data-titulo="Supervisores">
+  <h2></h2><p>Toque no nome para escolher o que cada supervisor pode fazer.</p>
+  <div class="lista"></div>
+  <button type="button" id="novo-supervisor" class="claro">Cadastrar um supervisor</button>
+</section>
+<section id="senha" data-titulo="Minha senha">
+  <h2>Trocar minha senha</h2><form id="f-senha"><label>Senha de agora<input name="atual" type="password" required autocomplete="current-password"></label><label>Senha nova (8 letras ou números, no mínimo)<input name="nova" type="password" minlength="8" required autocomplete="new-password"></label><label class="linha"><input type="checkbox" class="ver-senha"> Mostrar as senhas</label><button class="grande">Trocar senha</button></form>
+</section>
+</div>
+<dialog id="janela" aria-labelledby="janela-titulo"><h2 id="janela-titulo"></h2><div id="janela-texto"></div><div id="janela-botoes"></div></dialog>
+</div><script src="app.js"></script></body></html>
