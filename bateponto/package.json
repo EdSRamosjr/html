@@ -1,0 +1,2 @@
+{ "name": "bateponto", "version": "2.0.0", "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=22.13" }, "dependencies": { "express": "^4.21.2", "multer": "^2.0.2" } }

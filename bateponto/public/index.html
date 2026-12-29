@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Bate-Ponto</title><link rel="stylesheet" href="styles.css"></head>
+<body><div class="container">
+<header><span id="quem">Bate-Ponto</span><button id="sair" hidden>Sair</button></header>
+<label id="troca" hidden>Você está vendo a empresa<select></select></label>
+<p id="aviso" role="status"></p>
+<form id="login">
+  <label>Login<input name="login" required autocomplete="username"></label>
+  <label>Senha<input name="senha" type="password" required autocomplete="current-password"></label>
+  <button>Entrar</button>
+</form>
+<div id="app" hidden>
+<nav></nav>
+<section id="resumo" data-titulo="Resumo"><h2>Resumo por semana</h2><div class="lista"></div></section>
+<section id="ponto" data-titulo="Ponto">
+  <h2>Bater ponto</h2><p>Registre entrada, saída para almoço, retorno e saída.</p>
+  <form><div id="relogio"></div><label>Tipo<select name="tipo"><option value="Entrada">Entrada</option><option value="Pausa">Saída para almoço</option><option value="Retorno">Retorno do almoço</option><option value="Saída">Saída</option></select></label><button>Registrar ponto</button></form>
+  <details id="manual" hidden><summary>Incluir registro esquecido</summary>
+  <form id="f-manual"><label>Pessoa<select name="usuario_id" required></select></label><label>Tipo<select name="tipo"><option value="Entrada">Entrada</option><option value="Pausa">Saída para almoço</option><option value="Retorno">Retorno do almoço</option><option value="Saída">Saída</option></select></label>
+  <label>Data e hora<input name="dataHora" type="datetime-local" required></label><label>Motivo<input name="motivo" required maxlength="500"></label><button>Incluir registro</button></form></details>
+  <h3>Espelho de ponto</h3><p>Clique no nome para ver as marcações de cada dia.</p>
+  <label>Mês<select class="mes"></select></label>
+  <div class="lista"></div>
+</section>
+<section id="horas" data-titulo="Horas">
+  <h2>Horas trabalhadas</h2><p>O total soma só as jornadas completas. As marcadas com "Conferir" precisam de correção no ponto.</p>
+  <label>Mês<select class="mes"></select></label>
+  <div class="lista"></div>
+</section>
+<section id="material" data-titulo="Material">
+  <h2>Pedidos de material</h2><p>Peça material e acompanhe o que está pendente.</p>
+  <form><label>Item<input name="item" required></label><label>Quantidade<input name="quantidade" type="number" min="1" required></label>
+  <label>Observação<textarea name="observacao"></textarea></label><button>Enviar solicitação</button></form>
+  <div class="lista"></div>
+</section>
+<section id="ocorrencia" data-titulo="Ocorrências">
+  <h2>Ocorrências</h2><p>Relate problemas, com fotos ou vídeos.</p>
+  <form><label>Cliente<select name="cliente_id" class="clientes"></select></label><label>Descrição<textarea name="descricao" required></textarea></label>
+  <label>Urgência<select name="urgencia"><option>Baixa</option><option>Média</option><option>Alta</option></select></label>
+  <label>Fotos ou vídeos (câmera ou galeria)<input name="anexos" type="file" accept="image/*,video/*" multiple></label><button>Registrar ocorrência</button></form>
+  <div class="lista"></div>
+</section>
+<section id="fiscal" data-titulo="Fiscalização">
+  <h2>Arquivos para a fiscalização</h2><p>AFD: marcações originais. AEJ: jornadas já tratadas. Os dois ainda precisam ser assinados com certificado ICP-Brasil.</p>
+  <form id="f-fiscal"><label>De<input name="de" type="date" required></label><label>Até<input name="ate" type="date" required></label>
+  <div class="acoes"><button type="button" id="baixar-afd">Baixar AFD</button><button type="button" id="baixar-aej">Baixar AEJ</button></div></form>
+  <div class="lista"></div>
+</section>
+<section id="cadastro" data-titulo="Cadastros">
+  <h2>Cadastros</h2>
+  <form id="f-empresa"><h3>Nova empresa</h3><label>Nome da empresa<input name="empresa" required></label><label>Nome do responsável<input name="nome" required></label><label>Login<input name="login" required></label><label>Senha (mínimo 8)<input name="senha" type="password" minlength="8" required autocomplete="new-password"></label><button>Cadastrar empresa</button></form>
+  <form id="f-fabricante"><h3>Desenvolvedor do sistema</h3><label>CNPJ ou CPF<input name="doc" required></label><label>Nome ou razão social<input name="nome" required></label><label>E-mail<input name="email" type="email" maxlength="50" required></label><label>Registro no INPI (se já tiver)<input name="inpi"></label><label>CPF do administrador geral<input name="cpf"></label><button>Salvar desenvolvedor</button></form>
+  <form id="f-dados"><h3>Dados da empresa</h3><label>Nome ou razão social<input name="nome" required></label><label>CNPJ ou CPF<input name="cnpj" required></label><label>Endereço do local de trabalho<input name="endereco"></label><button>Salvar dados da empresa</button></form>
+  <form id="f-cliente"><h3>Novo cliente</h3><label>Novo condomínio ou cliente<input name="nome" required></label><button>Cadastrar cliente</button></form>
+  <form id="f-usuario"><h3>Novo usuário</h3><label>Nome<input name="nome" required></label><label>Login<input name="login" required></label>
+  <label>Senha (mínimo 8)<input name="senha" type="password" minlength="8" required autocomplete="new-password"></label>
+  <label>Perfil<select name="papel"><option value="funcionario">Funcionário</option><option value="supervisor">Supervisor</option><option value="cliente">Cliente</option></select></label>
+  <label>Clientes (supervisor pode ter vários)<select name="clientes" class="clientes" multiple></select></label>
+  <label class="linha"><input type="checkbox" name="todos"> Supervisor vê todos os clientes</label><button>Criar usuário</button></form>
+  <h3>Usuários cadastrados</h3><div class="lista"></div>
+</section>
+</div></div><script src="app.js"></script></body></html>
