@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sistema de Bate-Ponto</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+
+<body>
+    <div class="container">
+        <div class="tabs">
+            <div class="tab active" onclick="showTab(this)">Bater Ponto</div>
+            <div class="tab" onclick="showTab(this)">Solicitar Material</div>
+            <div class="tab" onclick="showTab(this)">Ocorrências</div>
+        </div>
+        <div class="tab-content active" id="tab-bater-ponto">
+            <h2>Bater Ponto</h2>
+            <div class="form-group">
+                <label for="tipo-ponto">Tipo de Ponto:</label>
+                <select id="tipo-ponto">
+                    <option value="Entrada">Entrada</option>
+                    <option value="Pausa">Pausa</option>
+                    <option value="Retorno">Retorno</option>
+                    <option value="Saída">Saída</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <button onclick="registraPonto()">Registrar Ponto</button>
+            </div>
+            <div class="history" id="ponto-history"></div>
+        </div>
+        <div class="tab-content" id="tab-solicitar-material">
+            <h2>Solicitar Material</h2>
+            <div class="form-group">
+                <label for="item">Item:</label>
+                <input type="text" id="item" placeholder="Digite o item">
+            </div>
+            <div class="form-group">
+                <label for="quantidade">Quantidade:</label>
+                <input type="number" id="quantidade" placeholder="Quantidade">
+            </div>
+            <div class="form-group">
+                <label for="observacao">Observação:</label>
+                <textarea id="observacao" placeholder="Observação"></textarea>
+            </div>
+            <div class="form-group">
+                <button onclick="solicitaMaterial()">Enviar Solicitação</button>
+            </div>
+        </div>
+        <div class="tab-content" id="tab-ocorrencias">
+            <h2>Ocorrências</h2>
+            <div class="form-group">
+                <label for="descricao">Descrição:</label>
+                <textarea id="descricao" placeholder="Descrição"></textarea>
+            </div>
+            <div class="form-group">
+                <label for="urgencia">Urgência:</label>
+                <select id="urgencia">
+                    <option value="Baixa">Baixa</option>
+                    <option value="Média">Média</option>
+                    <option value="Alta">Alta</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <button onclick="registraOcorrencia()">Registrar Ocorrência</button>
+            </div>
+            <div class="history" id="ocorrencia-history"></div>
+        </div>
+    </div>
+
+    <script src="script.js"></script>
+</body>
+
+</html>
