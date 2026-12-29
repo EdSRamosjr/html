@@ -3,6 +3,7 @@ body { font-family: system-ui, Arial, sans-serif; margin: 0; background: #eef2f5
 [hidden] { display: none !important; }
 .container { max-width: 720px; margin: auto; padding: 0 12px 40px; }
 header { display: flex; justify-content: space-between; align-items: center; margin: 0 -12px; padding: 14px 16px; background: #12445c; color: #fff; font-weight: bold; }
+.topo { display: flex; flex: none; } .topo button { white-space: nowrap; }
 nav { display: flex; gap: 4px; overflow-x: auto; margin: 12px 0; }
 nav button { flex: 1; background: #fff; color: #12445c; }
 nav button.active { background: #12445c; color: #fff; }

@@ -1,10 +1,12 @@
 const path = require('path'), fs = require('fs'), crypto = require('crypto');
 const express = require('express'), multer = require('multer');
 const { DatabaseSync } = require('node:sqlite');
-const fiscal = require('./fiscal');
-const programa = { nome: 'Bate-Ponto', versao: require('./package.json').version };
 
 const app = express();
+// O endereço HTTPS chega por um programa neste mesmo computador, que informa o IP de quem acessou
+app.set('trust proxy', 'loopback');
+app.disable('x-powered-by');
+app.use((req, res, next) => { res.set({ 'X-Frame-Options': 'DENY', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' }); next(); });
 const UP = path.join(__dirname, 'uploads'); fs.mkdirSync(UP, { recursive: true });
 const db = new DatabaseSync(path.join(__dirname, 'bateponto2.db'));
 db.exec(`
@@ -20,16 +22,10 @@ CREATE TABLE IF NOT EXISTS anexos(id INTEGER PRIMARY KEY, ocorrencia_id INT, arq
 CREATE TABLE IF NOT EXISTS ajustes(id INTEGER PRIMARY KEY, ponto_id INT, autor_id INT, acao TEXT, antes TEXT, depois TEXT, motivo TEXT, dataHora TEXT);
 `);
 for (const c of ['usuarios ADD ativo INT DEFAULT 1', 'materiais ADD dataHora TEXT', "materiais ADD status TEXT DEFAULT 'Pendente'", 'pontos ADD anulado INT DEFAULT 0',
-  'pontos ADD manual INT DEFAULT 0', 'pontos ADD origem INT', 'pontos ADD nsr INT', 'pontos ADD hash TEXT',
-  'usuarios ADD cpf TEXT', 'usuarios ADD admissao TEXT', 'usuarios ADD cargo TEXT', 'usuarios ADD horario TEXT', 'empresas ADD cnpj TEXT', 'empresas ADD endereco TEXT']) try { db.exec('ALTER TABLE ' + c); } catch {}
-// Portaria MTP 671/2021, art. 74 e Anexo IX: o que foi gravado não pode ser alterado nem apagado.
-// "arp" é o armazenamento de registros de ponto, com NSR em sequência por empresa. Tipos: 2 empresa, 5 empregado, 7 marcação
+  'pontos ADD manual INT DEFAULT 0', 'pontos ADD origem INT']) try { db.exec('ALTER TABLE ' + c); } catch {}
+// A marcação original não pode ser alterada nem apagada
 db.exec(`
-CREATE TABLE IF NOT EXISTS arp(id INTEGER PRIMARY KEY, empresa_id INT, nsr INT, tipo INT, dados TEXT, hash TEXT, gravado TEXT, UNIQUE(empresa_id, nsr));
-CREATE TABLE IF NOT EXISTS fabricante(id INTEGER PRIMARY KEY CHECK(id=1), doc TEXT, nome TEXT, email TEXT, inpi TEXT);
-CREATE TRIGGER IF NOT EXISTS arp_fixo_u BEFORE UPDATE ON arp BEGIN SELECT RAISE(ABORT, 'registro permanente'); END;
-CREATE TRIGGER IF NOT EXISTS arp_fixo_d BEFORE DELETE ON arp BEGIN SELECT RAISE(ABORT, 'registro permanente'); END;
-CREATE TRIGGER IF NOT EXISTS pontos_fixo_u BEFORE UPDATE OF usuario_id,tipo,dataHora,lat,lng,precisao,manual,origem,nsr,hash ON pontos BEGIN SELECT RAISE(ABORT, 'registro permanente'); END;
+CREATE TRIGGER IF NOT EXISTS pontos_fixo_u BEFORE UPDATE OF usuario_id,tipo,dataHora,lat,lng,precisao,manual,origem ON pontos BEGIN SELECT RAISE(ABORT, 'registro permanente'); END;
 CREATE TRIGGER IF NOT EXISTS pontos_fixo_d BEFORE DELETE ON pontos BEGIN SELECT RAISE(ABORT, 'registro permanente'); END;
 `);
 const all = (s, ...a) => db.prepare(s).all(...a);
@@ -40,6 +36,10 @@ const hash = (senha, sal = crypto.randomBytes(16).toString('hex')) => `${sal}:${
 const confere = (senha, salvo) => crypto.timingSafeEqual(Buffer.from(hash(senha, salvo.split(':')[0])), Buffer.from(salvo));
 const novoUsuario = (emp, nome, login, senha, papel, cli = null, todos = 0) =>
   run('INSERT INTO usuarios(empresa_id,nome,login,senha,papel,cliente_id,todos) VALUES(?,?,?,?,?,?,?)', emp, nome, login, hash(senha), papel, cli, todos).lastInsertRowid;
+
+const SENHA_TESTE = 'teste1234';
+const senhaRuim = s => (s.length < 8 ? 'A senha precisa de 8 caracteres.' : s === SENHA_TESTE ? 'Escolha uma senha diferente da senha de teste.' : '');
+const deFora = req => !!req.headers['x-forwarded-for'] || !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.ip);
 
 // Dados de teste (apenas com o banco vazio)
 if (!get('SELECT 1 FROM empresas')) {
@@ -62,48 +62,6 @@ const texto = v => (typeof v === 'string' ? v.trim().slice(0, 500) : '');
 const cookie = req => /(?:^|; )s=([a-f0-9]+)/.exec(req.headers.cookie || '')?.[1] ?? '';
 
 const transacao = f => { db.exec('BEGIN'); try { const r = f(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
-// Data e hora no formato do AFD (Anexo V): AAAA-MM-ddThh:mm:00-0300
-const dh = iso => {
-  const d = new Date(iso), o = -d.getTimezoneOffset(), p = n => String(n).padStart(2, '0');
-  return `${new Date(d.getTime() + o * 6e4).toISOString().slice(0, 16)}:00${o < 0 ? '-' : '+'}${p(Math.floor(Math.abs(o) / 60))}${p(Math.abs(o) % 60)}`;
-};
-// Posições 1 a 73 do registro tipo 7 do AFD
-const camposMarca = (nsr, d, gravado) => String(nsr).padStart(9, '0') + '7' + dh(d.marcacao) + (d.cpf ?? '').padStart(12, '0') + dh(gravado) + d.coletor + d.offline;
-const sha = (campos, anterior) => crypto.createHash('sha256').update(campos + anterior, 'latin1').digest('hex');
-// Chamar sempre dentro de transacao()
-const gravarArp = (empresa, tipo, dados, gravado = new Date().toISOString()) => {
-  const nsr = (get('SELECT MAX(nsr) n FROM arp WHERE empresa_id=?', empresa).n ?? 0) + 1;
-  let hash = null;
-  if (tipo === 7) {
-    // SHA-256 dos campos 1 a 7 do registro tipo 7 mais o hash da marcação anterior
-    const anterior = get('SELECT hash FROM arp WHERE empresa_id=? AND tipo=7 ORDER BY nsr DESC', empresa)?.hash ?? '';
-    // O texto usado no hash fica guardado, para o AFD sair igual mesmo se o fuso do servidor mudar
-    dados = { ...dados, campos: camposMarca(nsr, dados, gravado) };
-    hash = sha(dados.campos, anterior);
-  }
-  run('INSERT INTO arp(empresa_id,nsr,tipo,dados,hash,gravado) VALUES(?,?,?,?,?,?)', empresa, nsr, tipo, JSON.stringify(dados), hash, gravado);
-  return { nsr, hash };
-};
-// Inclusão, alteração ou exclusão de empregado (tipo 5). Só depois que o CPF foi informado
-const gravarEmpregado = (empresa, id, resp, operacao) => {
-  const u = get('SELECT nome,cpf,cargo,horario,admissao FROM usuarios WHERE id=?', id);
-  if (!u.cpf) return;
-  const jaTem = get("SELECT 1 FROM arp WHERE empresa_id=? AND tipo=5 AND json_extract(dados,'$.usuario_id')=?", empresa, id);
-  gravarArp(empresa, 5, { operacao: jaTem ? operacao : 'I', usuario_id: id, ...u, responsavel: resp.id, cpfResp: resp.cpf ?? '' });
-};
-const digitos = (base, pesos) => { const r = [...base].reduce((s, c, i) => s + (c.charCodeAt(0) - 48) * pesos[i], 0) % 11; return r < 2 ? 0 : 11 - r; };
-const limpa = v => texto(v).toUpperCase().replace(/[.\-/\s]/g, '');
-const cpfOk = v => {
-  if (!/^\d{11}$/.test(v) || /^(.)\1+$/.test(v)) return false;
-  const a = digitos(v.slice(0, 9), [10, 9, 8, 7, 6, 5, 4, 3, 2]);
-  return v.endsWith(`${a}${digitos(v.slice(0, 9) + a, [11, 10, 9, 8, 7, 6, 5, 4, 3, 2])}`);
-};
-// Aceita também o CNPJ com letras
-const cnpjOk = v => {
-  if (!/^[0-9A-Z]{12}\d{2}$/.test(v) || /^(.)\1+$/.test(v)) return false;
-  const p = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2], a = digitos(v.slice(0, 12), p);
-  return v.endsWith(`${a}${digitos(v.slice(0, 12) + a, [6, ...p])}`);
-};
 
 const tentativas = new Map();
 app.post('/api/login', (req, res) => {
@@ -118,6 +76,8 @@ app.post('/api/login', (req, res) => {
     return falha(res, 'Login ou senha incorretos.', 401);
   }
   tentativas.delete(chave);
+  // A senha de teste é conhecida: só entra neste computador
+  if (deFora(req) && req.body.senha === SENHA_TESTE) return falha(res, 'Este login ainda usa a senha de teste. Troque a senha no computador do sistema para entrar por aqui.', 403);
   const token = crypto.randomBytes(32).toString('hex');
   run('INSERT INTO sessoes VALUES(?,?,?)', token, u.id, Date.now() + 432e5);
   res.cookie('s', token, { httpOnly: true, sameSite: 'strict', secure: req.secure, maxAge: 432e5 }).json({ ok: true });
@@ -131,6 +91,16 @@ app.use(['/api', '/anexos'], (req, res, next) => {
 });
 app.post('/api/sair', (req, res) => { run('DELETE FROM sessoes WHERE token=?', cookie(req)); res.clearCookie('s').json({ ok: true }); });
 
+app.post('/api/senha', (req, res) => {
+  const nova = String(req.body?.nova ?? '');
+  if (!confere(String(req.body?.atual ?? ''), req.u.senha)) return falha(res, 'A senha atual não confere.');
+  if (senhaRuim(nova)) return falha(res, senhaRuim(nova));
+  run('UPDATE usuarios SET senha=? WHERE id=?', hash(nova), req.u.id);
+  // Sai dos outros aparelhos
+  run('DELETE FROM sessoes WHERE usuario_id=? AND token<>?', req.u.id, cookie(req));
+  res.json({ ok: true });
+});
+
 // Clientes que o usuário pode ver
 const meusClientes = u => {
   if (u.papel === 'empresa' || (u.papel === 'supervisor' && u.todos)) return all('SELECT id,nome FROM clientes WHERE empresa_id=?', u.empresa_id);
@@ -141,7 +111,7 @@ const ids = u => JSON.stringify(meusClientes(u).map(c => c.id));
 const so = (...papeis) => (req, res, next) => (papeis.includes(req.u.papel) ? next() : falha(res, 'Sem permissão.', 403));
 const equipe = so('empresa', 'supervisor', 'funcionario');
 
-app.get('/api/eu', (req, res) => res.json({ nome: req.u.nome, papel: req.u.papel, geral: !!req.u.geral, empresa: req.u.empresa_id, agora: Date.now(), proximo: sugestao(req.u.id), dadosEmpresa: get('SELECT nome,cnpj,endereco FROM empresas WHERE id=?', req.u.empresa_id) ?? null, fabricante: req.u.geral ? { ...get('SELECT doc,nome,email,inpi FROM fabricante'), cpf: req.u.cpf } : null, empresas: req.u.geral ? all('SELECT id,nome FROM empresas ORDER BY nome') : [], clientes: meusClientes(req.u) }));
+app.get('/api/eu', (req, res) => res.json({ nome: req.u.nome, papel: req.u.papel, geral: !!req.u.geral, empresa: req.u.empresa_id, agora: Date.now(), proximo: sugestao(req.u.id), dadosEmpresa: get('SELECT nome FROM empresas WHERE id=?', req.u.empresa_id) ?? null, empresas: req.u.geral ? all('SELECT id,nome FROM empresas ORDER BY nome') : [], clientes: meusClientes(req.u) }));
 
 // Filtro de ponto e material: empresa tudo; supervisor, os seus clientes e ele mesmo; funcionário, só ele
 const registros = (tabela, u) => {
@@ -171,7 +141,7 @@ app.get('/api/materiais', equipe, (req, res) => res.json(registros('materiais', 
 const proximos = { '': ['Entrada'], Entrada: ['Pausa', 'Saída'], Pausa: ['Retorno'], Retorno: ['Pausa', 'Saída'], 'Saída': ['Entrada'] };
 // Depois deste tempo sem registro, a jornada anterior é dada como esquecida
 const ESQUECIDO = 16 * 36e5;
-// Só sugere o próximo tipo. Nenhuma marcação é recusada (art. 74); o que ficar fora de ordem aparece como "Conferir"
+// Só sugere o próximo tipo. Nenhuma marcação é recusada; o que ficar fora de ordem aparece como "Conferir"
 const sugestao = id => {
   const u = get('SELECT tipo,dataHora FROM pontos WHERE usuario_id=? AND anulado=0 ORDER BY dataHora DESC, id DESC', id);
   if (!u || Date.now() - Date.parse(u.dataHora) > ESQUECIDO) return 'Entrada';
@@ -184,16 +154,11 @@ app.post('/api/pontos', equipe, (req, res) => {
   const gps = Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
   const local = [gps ? lat : null, gps ? lng : null, gps && Number.isFinite(precisao) ? precisao : null];
   const agora = new Date().toISOString();
-  const r = transacao(() => {
-    // Coletor 02 = navegador; offline 0 = marcação on-line
-    const reg = gravarArp(req.u.empresa_id, 7, { usuario_id: req.u.id, cpf: req.u.cpf ?? '', marcacao: agora, coletor: '02', offline: '0', tipo, lat: local[0], lng: local[1], precisao: local[2] }, agora);
-    run('INSERT INTO pontos(usuario_id,tipo,dataHora,lat,lng,precisao,nsr,hash) VALUES(?,?,?,?,?,?,?,?)', req.u.id, tipo, agora, ...local, reg.nsr, reg.hash);
-    return reg;
-  });
-  res.json({ ok: true, nsr: r.nsr, dataHora: agora, proximo: sugestao(req.u.id) });
+  run('INSERT INTO pontos(usuario_id,tipo,dataHora,lat,lng,precisao) VALUES(?,?,?,?,?,?)', req.u.id, tipo, agora, ...local);
+  res.json({ ok: true, dataHora: agora, proximo: sugestao(req.u.id) });
 });
 
-// Correções (art. 82): a marcação original nunca muda. Ela é desconsiderada e, se preciso, outra é incluída, com autor e motivo em "ajustes"
+// Correções: a marcação original nunca muda. Ela é desconsiderada e, se preciso, outra é incluída, com autor e motivo em "ajustes"
 const ajustar = (pontoId, autorId, acao, antes, depois, motivo) =>
   run('INSERT INTO ajustes(ponto_id,autor_id,acao,antes,depois,motivo,dataHora) VALUES(?,?,?,?,?,?,?)', pontoId, autorId, acao, JSON.stringify(antes), JSON.stringify(depois), motivo, new Date().toISOString());
 const lerCorrecao = b => {
@@ -260,12 +225,12 @@ const periodo = req => {
 const totalizar = js => js.filter(j => j.situacao === 'Completa').reduce((s, j) => s + j.trabalhado, 0);
 const noPeriodo = (js, de, ate) => js.filter(j => Date.parse(j.inicio) >= de && Date.parse(j.inicio) < ate);
 
-// Espelho de ponto de uma pessoa (art. 84)
+// Espelho de ponto de uma pessoa
 app.get('/api/espelho/:id', equipe, (req, res) => {
   const { de, ate } = periodo(req), id = Number(req.params.id);
   if (!de) return falha(res, 'Período inválido.');
   if (!visiveis(req.u).some(p => p.id === id)) return falha(res, 'Sem permissão para ver este ponto.', 403);
-  const pontos = all(`SELECT p.id,p.tipo,p.dataHora,p.anulado,p.manual,p.nsr,p.hash,COALESCE(p.lat,o.lat) lat,COALESCE(p.lng,o.lng) lng,COALESCE(p.precisao,o.precisao) precisao,
+  const pontos = all(`SELECT p.id,p.tipo,p.dataHora,p.anulado,p.manual,COALESCE(p.lat,o.lat) lat,COALESCE(p.lng,o.lng) lng,COALESCE(p.precisao,o.precisao) precisao,
     p.lat IS NULL AND o.lat IS NOT NULL gpsOriginal FROM pontos p LEFT JOIN pontos o ON o.id=p.origem WHERE p.usuario_id=? AND p.dataHora>=? AND p.dataHora<? ORDER BY p.dataHora, p.id`, id, iso(de - 1728e5), iso(ate + 1728e5));
   const ajustes = new Map();
   for (const a of all('SELECT a.*, us.nome autor FROM ajustes a JOIN usuarios us ON us.id=a.autor_id WHERE a.ponto_id IN (SELECT value FROM json_each(?)) ORDER BY a.id', JSON.stringify(pontos.map(p => p.id))))
@@ -273,8 +238,7 @@ app.get('/api/espelho/:id', equipe, (req, res) => {
   for (const p of pontos) p.ajustes = ajustes.get(p.id) ?? [];
   const js = noPeriodo(jornadas(pontos.filter(p => !p.anulado)), de, ate);
   res.json({
-    empresa: get('SELECT nome,cnpj,endereco FROM empresas WHERE id=?', req.u.empresa_id),
-    pessoa: get('SELECT nome,cpf,cargo,admissao,horario FROM usuarios WHERE id=?', id),
+    empresa: get('SELECT nome FROM empresas WHERE id=?', req.u.empresa_id), pessoa: get('SELECT nome FROM usuarios WHERE id=?', id),
     corrigivel: corrigiveis(req.u).some(p => p.id === id), jornadas: js, total: totalizar(js),
     desconsideradas: pontos.filter(p => p.anulado && Date.parse(p.dataHora) >= de && Date.parse(p.dataHora) < ate),
   });
@@ -342,110 +306,20 @@ app.post('/api/materiais/:id/atender', so('empresa', 'supervisor'), (req, res) =
 app.post('/api/empresas', (req, res) => {
   if (!req.u.geral) return falha(res, 'Sem permissão.', 403);
   const empresa = texto(req.body?.empresa), nome = texto(req.body?.nome), login = texto(req.body?.login), senha = String(req.body?.senha ?? '');
-  if (!empresa || !nome || !login || senha.length < 8) return falha(res, 'Preencha tudo. A senha precisa de 8 caracteres.');
+  if (!empresa || !nome || !login) return falha(res, 'Preencha tudo.');
+  if (senhaRuim(senha)) return falha(res, senhaRuim(senha));
   if (get('SELECT 1 FROM usuarios WHERE login=?', login)) return falha(res, 'Esse login já existe.');
   const id = run('INSERT INTO empresas(nome) VALUES(?)', empresa).lastInsertRowid;
   novoUsuario(id, nome, login, senha, 'empresa');
   res.json({ id: Number(id) });
 });
 app.get('/api/usuarios', so('empresa'), (req, res) => {
-  res.json(all('SELECT id,nome,login,papel,ativo,todos,cliente_id,cpf,admissao,cargo,horario FROM usuarios WHERE empresa_id=? ORDER BY nome', req.u.empresa_id).map(u => ({ ...u, clientes: meusClientes({ ...u, empresa_id: req.u.empresa_id }) })));
+  res.json(all('SELECT id,nome,login,papel,ativo,todos,cliente_id FROM usuarios WHERE empresa_id=? ORDER BY nome', req.u.empresa_id).map(u => ({ ...u, clientes: meusClientes({ ...u, empresa_id: req.u.empresa_id }) })));
 });
-// Quem desenvolve o sistema: exigido no AFD e no AEJ. Só o login geral altera
-app.post('/api/fabricante', (req, res) => {
-  if (!req.u.geral) return falha(res, 'Sem permissão.', 403);
-  const doc = limpa(req.body?.doc), nome = texto(req.body?.nome), email = texto(req.body?.email), inpi = texto(req.body?.inpi), cpf = limpa(req.body?.cpf);
-  if (!cnpjOk(doc) && !cpfOk(doc)) return falha(res, 'Confira o CNPJ (ou CPF) do desenvolvedor: o número não é válido.');
-  if (!nome || !/^\S+@\S+\.\S+$/.test(email) || email.length > 50) return falha(res, 'Informe o nome e um e-mail de até 50 caracteres.');
-  if (inpi && (!fiscal.soDigitos(inpi) || fiscal.soDigitos(inpi).length > 17)) return falha(res, 'Confira o número de registro no INPI.');
-  if (cpf && !cpfOk(cpf)) return falha(res, 'Confira o CPF do administrador geral: o número não é válido.');
-  transacao(() => {
-    run('INSERT INTO fabricante VALUES(1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET doc=excluded.doc, nome=excluded.nome, email=excluded.email, inpi=excluded.inpi', doc, nome, email, inpi);
-    run('UPDATE usuarios SET cpf=? WHERE id=?', cpf || null, req.u.id);
-  });
-  res.json({ ok: true });
-});
-
-// Arquivos para a fiscalização. Datas no formato AAAA-MM-DD, no fuso do servidor
-const dadosFiscais = req => {
-  const dia = v => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v ?? ''); return m ? new Date(m[1], m[2] - 1, m[3]) : new Date(NaN); };
-  const de = dia(req.query.de), ate = dia(req.query.ate), emp = req.u.empresa_id;
-  if (!emp || !(ate >= de) || ate - de > 6 * 366 * 864e5) return null;
-  const fim = new Date(ate.getFullYear(), ate.getMonth(), ate.getDate() + 1), pend = [];
-  const empresa = get('SELECT nome,cnpj,endereco FROM empresas WHERE id=?', emp), fabricante = get('SELECT * FROM fabricante') ?? {};
-  if (!empresa.cnpj) pend.push('Falta o CNPJ da empresa (aba Cadastros).');
-  if (!fabricante.doc) pend.push('Faltam os dados do desenvolvedor do sistema (login geral, aba Cadastros).');
-  if (!fabricante.inpi) pend.push('Falta o número de registro do programa no INPI (login geral, aba Cadastros).');
-
-  // Confere a cadeia de hash inteira da empresa, não só a do período
-  let anterior = '', quebrados = 0;
-  const tudo = all('SELECT nsr,tipo,dados,hash,gravado FROM arp WHERE empresa_id=? ORDER BY nsr', emp).map(r => ({ ...r, dados: JSON.parse(r.dados) }));
-  tudo.forEach((r, i) => {
-    if (r.nsr !== i + 1) quebrados++;
-    if (r.tipo !== 7) return;
-    r.dados.campos ??= camposMarca(r.nsr, r.dados, r.gravado);
-    if (sha(r.dados.campos, anterior) !== r.hash) quebrados++;
-    anterior = r.hash;
-  });
-  if (quebrados) pend.push(`ATENÇÃO: ${quebrados} registro(s) não conferem com o código de integridade. O banco pode ter sido alterado por fora.`);
-  const registros = tudo.filter(r => r.gravado >= de.toISOString() && r.gravado < fim.toISOString()).map(r => ({
-    ...r, dhGravado: dh(r.gravado), cpfResp: r.tipo === 7 ? '' : r.dados.cpfResp || get('SELECT cpf FROM usuarios WHERE id=?', r.dados.responsavel)?.cpf || '' }));
-  const semCpf = registros.filter(r => r.tipo === 7 && !r.dados.cpf).length, semResp = registros.filter(r => r.tipo !== 7 && !r.cpfResp).length;
-  if (semCpf) pend.push(`${semCpf} marcação(ões) foram gravadas antes de o CPF da pessoa ser informado e vão sem CPF no AFD.`);
-  if (semResp) pend.push(`${semResp} alteração(ões) de cadastro estão sem o CPF de quem fez. Informe o CPF do responsável.`);
-
-  const pessoas = [];
-  let conferir = 0, semNsr = 0;
-  for (const u of all("SELECT id,nome,cpf,horario FROM usuarios WHERE empresa_id=? AND papel<>'cliente' ORDER BY nome", emp)) {
-    const pontos = all(`SELECT p.*, (SELECT motivo FROM ajustes a WHERE a.ponto_id=p.id ORDER BY a.id DESC LIMIT 1) motivo FROM pontos p
-      WHERE usuario_id=? AND dataHora>=? AND dataHora<? ORDER BY dataHora, id`, u.id, iso(de - 1728e5), iso(fim.getTime() + 1728e5)).map(p => ({ ...p, dh: dh(p.dataHora) }));
-    const js = noPeriodo(jornadas(pontos.filter(p => !p.anulado)), de, fim);
-    const fora = pontos.filter(p => p.anulado && p.dataHora >= de.toISOString() && p.dataHora < fim.toISOString());
-    if (!js.length && !fora.length) continue;
-    conferir += js.filter(j => j.situacao === 'Conferir').length;
-    semNsr += [...js.flatMap(j => j.marcas), ...fora].filter(p => !p.nsr && !p.manual).length;
-    if (!fiscal.horarioOk(u.horario)) pend.push(`${u.nome}: falta o horário contratual (aba Cadastros).`);
-    if (!u.cpf) { pend.push(`${u.nome}: falta o CPF. Esta pessoa NÃO entra no AEJ.`); continue; }
-    pessoas.push({ ...u, jornadas: js, desconsideradas: fora });
-  }
-  if (conferir) pend.push(`${conferir} jornada(s) marcadas como "Conferir": corrija na aba Ponto antes de entregar o AEJ.`);
-  if (semNsr) pend.push(`${semNsr} marcação(ões) são de antes da numeração (NSR): entram no AEJ como outra fonte e não aparecem no AFD.`);
-  return { pend, dados: { empresa, fabricante, programa, de: req.query.de, ate: req.query.ate, gerado: dh(new Date().toISOString()), registros, pessoas } };
-};
-app.get('/api/fiscal/:arquivo', so('empresa'), (req, res) => {
-  const f = dadosFiscais(req), tipo = req.params.arquivo;
-  if (!f) return falha(res, 'Confira as datas do período.');
-  if (tipo === 'pendencias') return res.json({ pendencias: f.pend, registros: f.dados.registros.length, pessoas: f.dados.pessoas.length });
-  if (!['afd', 'aej'].includes(tipo)) return falha(res, 'Não encontrado.', 404);
-  const { empresa, fabricante } = f.dados, doc = empresa.cnpj ?? '';
-  const nome = tipo === 'afd' ? `AFD${fiscal.soDigitos(fabricante.inpi)}${doc}REP_P` : `AEJ${doc}_${req.query.de}_${req.query.ate}`;
-  res.set({ 'Content-Type': 'text/plain; charset=iso-8859-1', 'Content-Disposition': `attachment; filename="${f.pend.length ? 'RASCUNHO-' : ''}${nome}.txt"` });
-  res.end(fiscal[tipo](f.dados));
-});
-
-// Dados exigidos no espelho de ponto
 app.post('/api/empresa', so('empresa'), (req, res) => {
-  const nome = texto(req.body?.nome), cnpj = limpa(req.body?.cnpj), endereco = texto(req.body?.endereco);
+  const nome = texto(req.body?.nome);
   if (!req.u.empresa_id || !nome) return falha(res, 'Informe o nome da empresa.');
-  if (!cnpjOk(cnpj) && !cpfOk(cnpj)) return falha(res, 'Confira o CNPJ (ou CPF) da empresa: o número não é válido.');
-  transacao(() => {
-    run('UPDATE empresas SET nome=?, cnpj=?, endereco=? WHERE id=?', nome, cnpj, endereco, req.u.empresa_id);
-    gravarArp(req.u.empresa_id, 2, { nome, cnpj, endereco, responsavel: req.u.id, cpfResp: req.u.cpf ?? '' });
-  });
-  res.json({ ok: true });
-});
-app.post('/api/usuarios/:id/dados', so('empresa'), (req, res) => {
-  const u = get("SELECT id,nome FROM usuarios WHERE id=? AND empresa_id=? AND papel<>'cliente'", Number(req.params.id), req.u.empresa_id);
-  if (!u) return falha(res, 'Usuário não encontrado.', 404);
-  const cpf = limpa(req.body?.cpf), cargo = texto(req.body?.cargo), horario = texto(req.body?.horario), admissao = texto(req.body?.admissao);
-  if (!cpfOk(cpf)) return falha(res, 'Confira o CPF: o número não é válido.');
-  if (horario && !fiscal.horarioOk(horario)) return falha(res, 'Preencha o horário contratual com entrada e saída, ou também com a saída e o retorno do almoço.');
-  if (admissao && !/^\d{4}-\d{2}-\d{2}$/.test(admissao)) return falha(res, 'Confira a data de admissão.');
-  if (get('SELECT 1 FROM usuarios WHERE empresa_id=? AND cpf=? AND id<>?', req.u.empresa_id, cpf, u.id)) return falha(res, 'Este CPF já está em outro usuário.');
-  transacao(() => {
-    run('UPDATE usuarios SET cpf=?, cargo=?, horario=?, admissao=? WHERE id=?', cpf, cargo, horario, admissao, u.id);
-    gravarEmpregado(req.u.empresa_id, u.id, req.u, 'A');
-  });
+  run('UPDATE empresas SET nome=? WHERE id=?', nome, req.u.empresa_id);
   res.json({ ok: true });
 });
 app.post('/api/usuarios/:id', so('empresa'), (req, res) => {
@@ -454,13 +328,10 @@ app.post('/api/usuarios/:id', so('empresa'), (req, res) => {
   if (!u || (u.papel === 'empresa' && !req.u.geral)) return falha(res, 'Sem permissão para alterar este usuário.', 403);
   const { ativo, senha } = req.body ?? {};
   if (senha !== undefined) {
-    if (String(senha).length < 8) return falha(res, 'A senha precisa de 8 caracteres.');
+    if (senhaRuim(String(senha))) return falha(res, senhaRuim(String(senha)));
     run('UPDATE usuarios SET senha=? WHERE id=?', hash(String(senha)), u.id);
   } else if (typeof ativo === 'boolean') {
-    if (ativo !== !!u.ativo) transacao(() => {
-      run('UPDATE usuarios SET ativo=? WHERE id=?', ativo ? 1 : 0, u.id);
-      if (u.papel !== 'cliente') gravarEmpregado(req.u.empresa_id, u.id, req.u, ativo ? 'I' : 'E');
-    });
+    run('UPDATE usuarios SET ativo=? WHERE id=?', ativo ? 1 : 0, u.id);
   }
   else return falha(res, 'Nada para alterar.');
   run('DELETE FROM sessoes WHERE usuario_id=?', u.id);
@@ -476,7 +347,8 @@ app.post('/api/usuarios', so('empresa'), (req, res) => {
   const { papel, senha = '', todos, clientes = [] } = req.body ?? {};
   const nome = texto(req.body?.nome), login = texto(req.body?.login);
   const meus = meusClientes(req.u).map(c => c.id), sel = clientes.map(Number).filter(i => meus.includes(i));
-  if (!req.u.empresa_id || !nome || !login || String(senha).length < 8 || !['supervisor', 'funcionario', 'cliente'].includes(papel)) return falha(res, 'Preencha tudo. A senha precisa de 8 caracteres.');
+  if (!req.u.empresa_id || !nome || !login || !['supervisor', 'funcionario', 'cliente'].includes(papel)) return falha(res, 'Preencha tudo.');
+  if (senhaRuim(String(senha))) return falha(res, senhaRuim(String(senha)));
   if (papel !== 'supervisor' && sel.length !== 1) return falha(res, 'Marque exatamente um cliente.');
   if (get('SELECT 1 FROM usuarios WHERE login=?', login)) return falha(res, 'Esse login já existe.');
   const id = novoUsuario(req.u.empresa_id, nome, login, String(senha), papel, papel === 'supervisor' ? null : sel[0], papel === 'supervisor' && todos ? 1 : 0);

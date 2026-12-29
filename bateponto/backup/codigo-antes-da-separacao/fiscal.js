@@ -20,17 +20,19 @@ const comCrc = l => l + crc16(l);
 
 // registros: linhas do ARP em ordem de NSR, já com cpfResp, dhGravado e, nas marcações, "campos" (posições 1 a 73)
 function afd({ empresa, fabricante, de, ate, gerado, registros }) {
-  const n = { 2: 0, 5: 0, 7: 0 };
+  const n = { 2: 0, 4: 0, 5: 0, 6: 0, 7: 0 };
   const linhas = registros.map(r => {
     const d = r.dados, inicio = zeros(r.nsr, 9) + r.tipo;
     n[r.tipo]++;
     if (r.tipo === 7) return d.campos + r.hash;
-    if (r.tipo === 2) return comCrc(inicio + r.dhGravado + campo(r.cpfResp, 14) + tipoDoc(d.cnpj) + campo(d.cnpj, 14) + ' '.repeat(14) + campo(d.nome, 150) + campo(d.endereco, 100));
+    if (r.tipo === 2) return comCrc(inicio + r.dhGravado + campo(r.cpfResp, 14) + tipoDoc(d.cnpj) + campo(d.cnpj, 14) + campo(d.cno, 14) + campo(d.nome, 150) + campo(d.endereco, 100));
+    if (r.tipo === 4) return comCrc(inicio + d.dhAntes + d.dhDepois + campo(r.cpfResp, 11));
+    if (r.tipo === 6) return inicio + r.dhGravado + d.evento;
     return comCrc(inicio + r.dhGravado + d.operacao + zeros(d.cpf, 12) + campo(d.nome, 52) + ' '.repeat(4) + campo(r.cpfResp, 11));
   });
-  const cabecalho = comCrc('0000000001' + tipoDoc(empresa.cnpj) + campo(empresa.cnpj, 14) + ' '.repeat(14) + campo(empresa.nome, 150) + campo(soDigitos(fabricante.inpi), 17)
+  const cabecalho = comCrc('0000000001' + tipoDoc(empresa.cnpj) + campo(empresa.cnpj, 14) + campo(empresa.cno, 14) + campo(empresa.nome, 150) + campo(soDigitos(fabricante.inpi), 17)
     + de + ate + gerado + '004' + tipoDoc(fabricante.doc) + campo(fabricante.doc, 14) + ' '.repeat(30));
-  const trailer = '999999999' + [n[2], 0, 0, n[5], 0, n[7]].map(q => zeros(q, 9)).join('') + '9';
+  const trailer = '999999999' + [n[2], 0, n[4], n[5], n[6], n[7]].map(q => zeros(q, 9)).join('') + '9';
   return Buffer.from([cabecalho, ...linhas, trailer, ASSINATURA].join(FIM) + FIM, 'latin1');
 }
 
@@ -49,7 +51,9 @@ function duracaoContratual(hs) {
 function aej({ empresa, fabricante, programa, de, ate, gerado, pessoas }) {
   const n = {}, linhas = [];
   const reg = (tipo, ...campos) => { n[tipo] = (n[tipo] ?? 0) + 1; linhas.push([tipo, ...campos].map(limpo).join('|')); };
-  reg('01', tipoDoc(empresa.cnpj), empresa.cnpj, '', '', limpo(empresa.nome).slice(0, 150), de, ate, gerado, '002');
+  // CAEPF tem 14 dígitos e CNO tem 12
+  const cno = empresa.cno ?? '';
+  reg('01', tipoDoc(empresa.cnpj), empresa.cnpj, cno.length === 14 ? cno : '', cno.length === 12 ? cno : '', limpo(empresa.nome).slice(0, 150), de, ate, gerado, '002');
   reg('02', 1, 3, soDigitos(fabricante.inpi));
   pessoas.forEach((p, i) => reg('03', i + 1, p.cpf, limpo(p.nome).slice(0, 150)));
   const codigos = new Map();
@@ -69,10 +73,10 @@ function aej({ empresa, fabricante, programa, de, ate, gerado, pessoas }) {
       for (const m of j.marcas) {
         const entrada = m.tipo === 'Entrada' || m.tipo === 'Retorno';
         if (entrada || !seq) seq++;
-        marcas.push([m, entrada ? 'E' : 'S', zeros(seq, 3), entrada && seq === 1 ? cod : '']);
+        marcas.push([m, entrada ? 'E' : 'S', seq, entrada && seq === 1 ? cod : '']);
       }
     }
-    for (const m of p.desconsideradas) marcas.push([m, 'D', '000', '']);
+    for (const m of p.desconsideradas) marcas.push([m, 'D', '', '']);
     marcas.sort((a, b) => a[0].dataHora.localeCompare(b[0].dataHora));
     for (const [m, tp, seq, c] of marcas) reg('05', i + 1, m.dh, fonte(m) === 'O' ? 1 : '', tp, seq, fonte(m), c, tp === 'D' || m.manual ? limpo(m.motivo).slice(0, 150) : '');
   });

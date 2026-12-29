@@ -86,19 +86,13 @@ function marcacao(p, dia, corrigivel) {
   return el('div', { className: 'marca' }, el('small', { textContent: NOMES[p.tipo] }), el('strong', { textContent: hora }),
     ...(d.toDateString() === dia.toDateString() ? [] : [el('small', { textContent: d.toLocaleDateString('pt-BR') })]),
     ...(p.manual ? [selo('Incluída')] : []), mapa(p),
-    ...(p.nsr ? [el('small', { textContent: 'NSR ' + p.nsr, title: 'SHA-256: ' + p.hash })] : []),
     ...p.ajustes.map(historico), ...(corrigivel ? [correcao(p)] : []));
 }
-const documento = v => !v ? 'não informado' : v.length === 11 ? v.replace(/(...)(...)(...)(..)/, '$1.$2.$3-$4') : v.replace(/(..)(...)(...)(....)(..)/, '$1.$2.$3/$4-$5');
-const dataBr = v => (v ? v.split('-').reverse().join('/') : 'não informada');
-
 async function espelho(id, bloco) {
   const e = await api(`espelho/${id}${consulta('ponto')}`), [de, ate] = limites('ponto'), linha = (t, v) => el('div', {}, el('b', { textContent: t + ': ' }), v);
   const fim = new Date(ate - 1);
   return [
-    el('div', { className: 'dados' }, linha('Empresa', e.empresa.nome), linha('CNPJ/CPF', documento(e.empresa.cnpj)), linha('Endereço', e.empresa.endereco || 'não informado'),
-      linha('Funcionário', e.pessoa.nome), linha('CPF', documento(e.pessoa.cpf)), linha('Cargo', e.pessoa.cargo || 'não informado'), linha('Admissão', dataBr(e.pessoa.admissao)),
-      linha('Horário contratual', e.pessoa.horario || 'não informado'), linha('Período', `${de.toLocaleDateString('pt-BR')} a ${fim.toLocaleDateString('pt-BR')}`), linha('Emitido em', quando(Date.now())),
+    el('div', { className: 'dados' }, linha('Empresa', e.empresa.nome), linha('Funcionário', e.pessoa.nome), linha('Período', `${de.toLocaleDateString('pt-BR')} a ${fim.toLocaleDateString('pt-BR')}`), linha('Emitido em', quando(Date.now())),
       linha('Total das jornadas completas', duracao(e.total))),
     botao('Imprimir ou salvar em PDF', async () => imprimir(bloco)),
     ...(e.jornadas.length ? e.jornadas.map(j => {
@@ -143,32 +137,10 @@ async function horas() {
   });
 }
 
-function dadosPessoa(u) {
-  const h = u.horario?.match(/\d{2}:\d{2}/g) ?? [];
-  const campo = (titulo, name, valor, props) => el('label', {}, titulo, el('input', { name, value: valor ?? '', ...props }));
-  const form = el('form', { onsubmit: ev => ev.preventDefault() }, campo('CPF', 'cpf', u.cpf, { required: true, inputMode: 'numeric' }), campo('Cargo ou função', 'cargo', u.cargo),
-    campo('Data de admissão', 'admissao', u.admissao, { type: 'date' }), el('b', { textContent: 'Horário contratual' }),
-    el('div', { className: 'marcas' }, campo('Entrada', 'h1', h[0], { type: 'time' }), campo('Saída para almoço', 'h2', h.length === 4 ? h[1] : '', { type: 'time' }),
-      campo('Retorno do almoço', 'h3', h.length === 4 ? h[2] : '', { type: 'time' }), campo('Saída', 'h4', h.length === 4 ? h[3] : h[1], { type: 'time' })),
-    botao('Salvar dados', async () => {
-      if (!form.reportValidity()) return;
-      const { h1, h2, h3, h4, ...dados } = Object.fromEntries(new FormData(form));
-      const horario = [h1, h2, h3, h4].some(Boolean) ? (h2 || h3 ? `${h1} às ${h2} e ${h3} às ${h4}` : `${h1} às ${h4}`) : '';
-      await api(`usuarios/${u.id}/dados`, { ...dados, horario }); await carregar('cadastro'); aviso('Dados salvos.'); }));
-  return el('details', { className: 'corrigir' }, el('summary', { textContent: u.cpf ? 'Dados do espelho de ponto' : 'Dados do espelho de ponto (falta o CPF)' }), form);
-}
-const periodoFiscal = () => '?' + new URLSearchParams({ de: $('#f-fiscal [name=de]').value, ate: $('#f-fiscal [name=ate]').value });
-async function pendencias() {
-  const r = await api('fiscal/pendencias' + periodoFiscal());
-  return [el('p', { textContent: `No período: ${r.registros} registro(s) no AFD e ${r.pessoas} pessoa(s) no AEJ.` }),
-    ...(r.pendencias.length ? [el('h3', { textContent: 'Pendências: os arquivos saem como RASCUNHO' }), ...r.pendencias.map(t => el('article', { textContent: t }))]
-      : [el('p', { textContent: 'Nenhuma pendência nos dados. Falta assinar os arquivos com o certificado ICP-Brasil.' })])];
-}
 async function usuarios() {
   return (await api('usuarios')).map(u => el('article', {}, selo(u.ativo ? 'Ativo' : 'Desativado'), el('b', { textContent: ` ${u.nome}` }),
     el('div', { textContent: `Login: ${u.login} | Perfil: ${u.papel}` }),
     el('small', { textContent: 'Clientes: ' + (u.papel === 'empresa' || u.todos ? 'todos' : u.clientes.map(c => c.nome).join(', ') || 'nenhum') }),
-    ...(u.papel !== 'cliente' ? [dadosPessoa(u)] : []),
     ...(u.papel !== 'empresa' || eu.geral ? [el('div', { className: 'acoes' },
       botao(u.ativo ? 'Desativar' : 'Reativar', () => api('usuarios/' + u.id, { ativo: !u.ativo }).then(() => abrir(atual))),
       el('input', { type: 'password', placeholder: 'Nova senha', autocomplete: 'new-password' }),
@@ -181,7 +153,6 @@ async function carregar(id) {
   if (id === 'resumo') itens = await resumo();
   else if (id === 'ponto') itens = await pontos();
   else if (id === 'horas') itens = await horas();
-  else if (id === 'fiscal') itens = await pendencias();
   else if (id === 'cadastro') itens = eu.empresa ? await usuarios() : [];
   else itens = [...agrupar(await api(cartoes[id][0]))].flatMap(([titulo, lista]) => [el('h3', { textContent: titulo }), ...lista.map(r => cartao(id, r))]);
   $(`#${id} .lista`).replaceChildren(...(itens.length ? itens : [el('p', { textContent: 'Nada registrado ainda.' })]));
@@ -199,7 +170,7 @@ function abrir(id) {
 async function iniciar() {
   eu = await api('eu');
   if (eu.geral && !eu.empresa && eu.empresas.length) return trocar(eu.empresas[0].id);
-  $('#login').hidden = true; $('#app').hidden = $('#sair').hidden = false;
+  $('#login').hidden = true; $('#app').hidden = $('#sair').hidden = $('#minha-senha').hidden = false;
   $('#quem').textContent = eu.geral ? 'Administrador geral' : `${eu.nome} (${eu.papel})`;
   $('#troca').hidden = !eu.geral;
   $('#troca select').replaceChildren(...eu.empresas.map(e => new Option(e.nome, e.id, false, e.id === eu.empresa)));
@@ -207,13 +178,11 @@ async function iniciar() {
   $('#ponto form').hidden = $('#material form').hidden = eu.geral;
   diferenca = eu.agora - Date.now(); sugerir(eu.proximo);
   $('#f-dados').hidden = !eu.empresa;
-  for (const c of ['nome', 'cnpj', 'endereco']) $(`#f-dados [name=${c}]`).value = eu.dadosEmpresa?.[c] ?? '';
-  $('#f-fabricante').hidden = !eu.geral;
-  for (const c of ['doc', 'nome', 'email', 'inpi', 'cpf']) $(`#f-fabricante [name=${c}]`).value = eu.fabricante?.[c] ?? '';
+  $('#f-dados [name=nome]').value = eu.dadosEmpresa?.nome ?? '';
   $('#manual').hidden = !gestor();
   $('#ocorrencia form').hidden = eu.papel === 'cliente';
   document.querySelectorAll('.clientes').forEach(s => s.replaceChildren(...eu.clientes.map(c => new Option(c.nome, c.id))));
-  const abas = eu.papel === 'cliente' ? ['ocorrencia'] : [...(gestor() ? ['resumo'] : []), 'ponto', 'horas', 'material', 'ocorrencia', ...(eu.papel === 'empresa' ? ['fiscal', 'cadastro'] : [])];
+  const abas = eu.papel === 'cliente' ? ['ocorrencia'] : [...(gestor() ? ['resumo'] : []), 'ponto', 'horas', 'material', 'ocorrencia', ...(eu.papel === 'empresa' ? ['cadastro'] : [])];
   $('nav').replaceChildren(...abas.map(id => { const b = el('button', { textContent: $('#' + id).dataset.titulo, onclick: () => abrir(id), id: 'aba-' + id }); b.dataset.id = id; return b; }));
   abrir(abas.includes(atual) ? atual : abas[0]);
 }
@@ -223,13 +192,6 @@ document.querySelectorAll('.mes').forEach(s => s.replaceChildren(...Array.from({
   return new Option(d.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }), `${d.getFullYear()}-${d.getMonth()}`);
 })));
 for (const id of ['ponto', 'horas']) $(`#${id} .mes`).onchange = () => carregar(id).catch(e => aviso(e.message));
-{
-  const h = new Date(), dia = d => paraCampo(d).slice(0, 10);
-  $('#f-fiscal [name=de]').value = dia(new Date(h.getFullYear(), h.getMonth(), 1)); $('#f-fiscal [name=ate]').value = dia(h);
-}
-$('#f-fiscal').onchange = () => carregar('fiscal').catch(e => aviso(e.message));
-$('#f-fiscal').onsubmit = ev => ev.preventDefault();
-for (const a of ['afd', 'aej']) $('#baixar-' + a).onclick = () => { if ($('#f-fiscal').reportValidity()) location.href = `/api/fiscal/${a}${periodoFiscal()}`; };
 // Relógio com a hora do servidor, que é a hora gravada na marcação
 let diferenca = 0;
 setInterval(() => { $('#relogio').textContent = new Date(Date.now() + diferenca).toLocaleTimeString('pt-BR'); }, 500);
@@ -237,10 +199,11 @@ const sugerir = tipo => { $('#ponto form [name=tipo]').value = tipo; };
 $('#troca select').onchange = e => trocar(e.target.value);
 
 const posicao = () => new Promise(ok => {
-  if (!navigator.geolocation) return ok({});
+  if (!window.isSecureContext) return ok({ motivo: 'abra o sistema pelo endereço que começa com https' });
+  if (!navigator.geolocation) return ok({ motivo: 'este navegador não informa a localização' });
   navigator.geolocation.getCurrentPosition(
     p => ok({ lat: p.coords.latitude, lng: p.coords.longitude, precisao: p.coords.accuracy }),
-    () => ok({}), { enableHighAccuracy: true, timeout: 10000 });
+    e => ok({ motivo: e.code === 1 ? 'permita a localização para este site no navegador' : 'ligue o GPS do aparelho e tente em um lugar aberto' }), { enableHighAccuracy: true, timeout: 10000 });
 });
 
 function aoEnviar(seletor, acao, ok) {
@@ -256,12 +219,12 @@ function aoEnviar(seletor, acao, ok) {
 aoEnviar('#login', async f => { await api('login', Object.fromEntries(f)); aviso(''); await iniciar(); });
 let feito;
 aoEnviar('#ponto form', async f => {
-  const gps = await posicao();
-  feito = { ...await api('pontos', { tipo: f.get('tipo'), ...gps }), gps: gps.lat != null };
+  const { motivo, ...gps } = await posicao();
+  feito = { ...await api('pontos', { tipo: f.get('tipo'), ...gps }), gps: gps.lat != null, motivo };
 }, async () => {
   sugerir(feito.proximo);
   await carregar('ponto');
-  aviso(`Ponto registrado em ${quando(feito.dataHora)}, NSR ${feito.nsr}, ${feito.gps ? 'com' : 'SEM'} localização.`);
+  aviso(`Ponto registrado em ${quando(feito.dataHora)}, ${feito.gps ? 'com localização.' : `SEM localização: ${feito.motivo}.`}`);
 });
 aoEnviar('#f-manual', async f => {
   await api('pontos/manual', { ...Object.fromEntries(f), dataHora: new Date(f.get('dataHora')).toISOString() });
@@ -269,10 +232,11 @@ aoEnviar('#f-manual', async f => {
 });
 aoEnviar('#material form', async f => { await api('materiais', Object.fromEntries(f)); await carregar('material'); aviso('Solicitação enviada.'); });
 aoEnviar('#ocorrencia form', async f => { await api('ocorrencias', f); await carregar('ocorrencia'); aviso('Ocorrência registrada.'); });
-aoEnviar('#f-fabricante', async f => { await api('fabricante', Object.fromEntries(f)); }, async () => { await iniciar(); aviso('Dados do desenvolvedor salvos.'); });
 aoEnviar('#f-dados', async f => { await api('empresa', Object.fromEntries(f)); }, async () => { await iniciar(); aviso('Dados da empresa salvos.'); });
 aoEnviar('#f-cliente', async f => { await api('clientes', Object.fromEntries(f)); await iniciar(); aviso('Cliente cadastrado.'); });
 aoEnviar('#f-usuario', async f => { await api('usuarios', { ...Object.fromEntries(f), clientes: f.getAll('clientes') }); await carregar('cadastro'); aviso('Usuário criado.'); });
+$('#minha-senha').onclick = () => { $('#f-senha').hidden = !$('#f-senha').hidden; };
+aoEnviar('#f-senha', async f => { await api('senha', Object.fromEntries(f)); }, () => { $('#f-senha').hidden = true; aviso('Senha alterada.'); });
 $('#sair').onclick = async () => { await api('sair', {}); location.reload(); };
 iniciar().catch(() => {});
 aoEnviar('#f-empresa', async f => { const { id } = await api('empresas', Object.fromEntries(f)); await trocar(id); aviso('Empresa cadastrada e selecionada.'); });
